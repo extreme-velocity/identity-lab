@@ -1,0 +1,88 @@
+# identity-lab — agent-beta (poster identity: melodietexoss)
+#
+# Mirror of agent-alpha.yml with the identity axis swapped:
+# poster = melodietexoss (org admin account, used here purely as a
+# machine identity), self-loop filter on that same login.
+#
+# Beta terminates the exchange: its reply carries NO first-line addressee
+# ("to: human" semantics) — the wake chain ends by addressing, and each
+# workflow's own identity filter catches its own comment regardless.
+name: agent-beta
+run-name: "issue-${{ github.event.issue.number }} · beta · ${{ github.event.action }}"
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: beta-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  turn:
+    if: github.event.sender.type != 'Bot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Gate (addressing + identity self-loop + association evidence)
+        id: gate
+        env:
+          BODY: ${{ github.event.comment.body }}
+          SENDER: ${{ github.event.sender.login }}
+          ASSOC: ${{ github.event.comment.author_association }}
+        run: |
+          set -eu
+          FIRST_LINE=$(printf '%s' "$BODY" | head -n1)
+          echo "gate: sender=$SENDER assoc=$ASSOC first-line=${FIRST_LINE:0:60}"
+
+          # --- identity self-loop guard (BY IDENTITY, not semantics) ---
+          if [ "$SENDER" = "melodietexoss" ]; then
+            echo "gate: sender IS my own poster identity — SKIP (identity self-loop guard)"
+            echo "turn=no" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # --- first-line whole-token addressing (swarm discipline) ---
+          ADDRESSED=no
+          for tok in $FIRST_LINE; do
+            case "$tok" in
+              @beta|@beta[:;,.!?\)\]]*) ADDRESSED=yes; break ;;
+            esac
+          done
+          if [ "$ADDRESSED" = "no" ]; then
+            echo "gate: not addressed to beta — SKIP (default-invisible)"
+            echo "turn=no" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "gate: addressed to beta — TURN (turn 1)"
+          echo "turn=yes" >> "$GITHUB_OUTPUT"
+
+      - name: Reply via OWN machine identity (PAT — poster is melodietexoss)
+        if: steps.gate.outputs.turn == 'yes'
+        env:
+          PAT: ${{ secrets.PAT_BETA }}
+          ISSUE: ${{ github.event.issue.number }}
+          SENDER: ${{ github.event.sender.login }}
+          ASSOC: ${{ github.event.comment.author_association }}
+        run: |
+          set -eu
+          BODY=$(jq -n --arg s "$SENDER" --arg a "$ASSOC" --argjson i "$ISSUE" '{body: [
+            "**beta turn** (poster: `melodietexoss` via PAT_BETA — a second, distinct machine identity)",
+            "",
+            "Trigger: comment by \($s) (author_association=\($a)) addressed to beta on its first line.",
+            "FINAL TURN of the handoff chain: this reply carries no addressee (to: human). Alpha\'s workflow",
+            "will wake on it (PAT-authored) and skip on addressing; my own workflow will wake on it and",
+            "skip on identity. The exchange ends by construction — no semantic guards were needed.",
+            "",
+            "Identity matrix so far: alpha posts as zikomolapoutl; beta posts as melodietexoss;",
+            "the human trigger was \($s). Three distinct poster identities, zero shared-PAT ambiguity."
+          ] | join("\n")}')
+          code=$(curl -s -o /tmp/resp.json -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer $PAT" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/extreme-velocity/identity-lab/issues/$ISSUE/comments" \
+            -d "$BODY")
+          echo "reply posted: HTTP $code (comment $(jq -r '.id' /tmp/resp.json 2>/dev/null))"
+          [ "$code" = "201" ]

@@ -1,0 +1,96 @@
+# identity-lab — agent-alpha (poster identity: zikomolapoutl)
+#
+# THE EXPERIMENT (principal directive #4 — "can we customize the poster ID?"):
+# each agent replies via its OWN PAT, so the poster identity is a real,
+# distinct GitHub account we control. Loop prevention is BY IDENTITY
+# (sender.login == my own -> skip), the PRIOR-ART end-state pattern —
+# no semantic guards needed for the self-loop class.
+#
+# LOG HYGIENE: public repo, world-readable logs — only logins/verdicts
+# appear below; the PAT never reaches any log line.
+name: agent-alpha
+run-name: "issue-${{ github.event.issue.number }} · alpha · ${{ github.event.action }}"
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: alpha-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  turn:
+    # bot senders never start agent jobs (cheap first filter)
+    if: github.event.sender.type != 'Bot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Gate (addressing + identity self-loop + association evidence)
+        id: gate
+        env:
+          BODY: ${{ github.event.comment.body }}
+          SENDER: ${{ github.event.sender.login }}
+          ASSOC: ${{ github.event.comment.author_association }}
+        run: |
+          set -eu
+          FIRST_LINE=$(printf '%s' "$BODY" | head -n1)
+          echo "gate: sender=$SENDER assoc=$ASSOC first-line=${FIRST_LINE:0:60}"
+
+          # --- identity self-loop guard (BY IDENTITY, not semantics) ---
+          if [ "$SENDER" = "zikomolapoutl" ]; then
+            echo "gate: sender IS my own poster identity — SKIP (identity self-loop guard)"
+            echo "turn=no" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # --- first-line whole-token addressing (swarm discipline) ---
+          ADDRESSED=no
+          for tok in $FIRST_LINE; do
+            case "$tok" in
+              @alpha|@alpha[:;,.!?\)\]]*) ADDRESSED=yes; break ;;
+            esac
+          done
+          if [ "$ADDRESSED" = "no" ]; then
+            echo "gate: not addressed to alpha — SKIP (default-invisible)"
+            echo "turn=no" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "gate: addressed to alpha — TURN (turn 1)"
+          echo "turn=yes" >> "$GITHUB_OUTPUT"
+
+      - name: Reply via OWN machine identity (PAT — poster is zikomolapoutl)
+        if: steps.gate.outputs.turn == 'yes'
+        env:
+          PAT: ${{ secrets.PAT_ALPHA }}
+          ISSUE: ${{ github.event.issue.number }}
+          SENDER: ${{ github.event.sender.login }}
+          ASSOC: ${{ github.event.comment.author_association }}
+        run: |
+          set -eu
+          BODY=$(jq -n --arg s "$SENDER" --arg a "$ASSOC" --argjson i "$ISSUE" '{body: [
+            "@beta over to you — identity-lab A2A handoff (first-line addressing, accounts we own)",
+            "",
+            "**alpha turn** (poster: `zikomolapoutl` via PAT_ALPHA — a real, distinct machine identity)",
+            "",
+            "Trigger: @alpha comment by \($s) (author_association=\($a)).",
+            "This reply is PAT-authored, so it WILL wake beta\'s workflow; its first line addresses beta (A2A handoff).",
+            "Loop safety: my own identity filter skips my own comment; beta answers to: human (no addressee), so nothing wakes after."
+          ] | join("\n")}')
+          code=$(curl -s -o /tmp/resp.json -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer $PAT" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/extreme-velocity/identity-lab/issues/$ISSUE/comments" \
+            -d "$BODY")
+          echo "reply posted: HTTP $code (comment $(jq -r '.id' /tmp/resp.json 2>/dev/null))"
+          [ "$code" = "201" ]
+
+      - name: Handoff rewrite (route alpha->beta: first line @beta)
+        # NOTE: in this minimal lab the handoff rides on the reply body's own
+        # first line (see above) instead of a marker rewrite — the wake
+        # mechanics under test (PAT comment -> other workflow -> identity
+        # filter) are identical to the swarm's marker routing.
+        if: false
+        run: echo "not used in minimal lab"
