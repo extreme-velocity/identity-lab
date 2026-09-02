@@ -35,7 +35,7 @@ jobs:
           ASSOC: ${{ github.event.comment.author_association }}
         run: |
           set -eu
-          FIRST_LINE=$(printf '%s' "$BODY" | head -n1)
+          FIRST_LINE=$(printf '%s' "$BODY" | head -n1 | tr -d '\r')
           echo "gate: sender=$SENDER assoc=$ASSOC first-line=${FIRST_LINE:0:60}"
 
           # --- identity self-loop guard (BY IDENTITY, not semantics) ---
@@ -45,20 +45,25 @@ jobs:
             exit 0
           fi
 
-          # --- first-line whole-token addressing (swarm discipline) ---
-          ADDRESSED=no
-          for tok in $FIRST_LINE; do
-            case "$tok" in
-              @beta|@beta[:;,.!?\)\]]*) ADDRESSED=yes; break ;;
-            esac
-          done
-          if [ "$ADDRESSED" = "no" ]; then
+          # --- first-line whole-token addressing (swarm discipline:
+          # tokenize, strip trailing punctuation, exact fixed-string match;
+          # blockquote first lines are quoting, not addressing) ---
+          QUOTE_LINE=0
+          if printf '%s' "$FIRST_LINE" | sed -E 's/^[[:space:]]+//' | grep -q '^>'; then
+            QUOTE_LINE=1
+          fi
+          PREFIX_HIT=0
+          if [ "$QUOTE_LINE" = "0" ] \
+             && printf '%s\n' "$FIRST_LINE" | tr ' \t' '\n\n' | sed -E 's/[,;:.!?)]+$//' | grep -qxF -- "@beta"; then
+            PREFIX_HIT=1
+          fi
+          if [ "$PREFIX_HIT" = "1" ]; then
+            echo "gate: addressed to beta — TURN (turn 1)"
+            echo "turn=yes" >> "$GITHUB_OUTPUT"
+          else
             echo "gate: not addressed to beta — SKIP (default-invisible)"
             echo "turn=no" >> "$GITHUB_OUTPUT"
-            exit 0
           fi
-          echo "gate: addressed to beta — TURN (turn 1)"
-          echo "turn=yes" >> "$GITHUB_OUTPUT"
 
       - name: Reply via OWN machine identity (PAT — poster is melodietexoss)
         if: steps.gate.outputs.turn == 'yes'
@@ -73,7 +78,7 @@ jobs:
             "**beta turn** (poster: `melodietexoss` via PAT_BETA — a second, distinct machine identity)",
             "",
             "Trigger: comment by \($s) (author_association=\($a)) addressed to beta on its first line.",
-            "FINAL TURN of the handoff chain: this reply carries no addressee (to: human). Alpha\'s workflow",
+            "FINAL TURN of the handoff chain: this reply carries no addressee (to: human). The alpha workflow",
             "will wake on it (PAT-authored) and skip on addressing; my own workflow will wake on it and",
             "skip on identity. The exchange ends by construction — no semantic guards were needed.",
             "",
